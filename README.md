@@ -2,12 +2,14 @@
 
 Microservice FastAPI sử dụng **Google Gemini (`google-genai`)** để đọc, phân tích và giải thích dữ liệu từ hệ thống **Data Cleaner** (`DATA-CLEANING-AND-ANALYSIS-`).
 
-## Tính năng
+## Tính năng (Kiến trúc Lai 3 tầng: ML + Pandas + Gemini)
 
-- **Chat hỏi đáp có gọi công cụ (Tool-Calling)** (`POST /api/agent/chat`): AI tự động gọi các API của Data Cleaner (`processing-jobs`, `quality`, `statistics`, `comparison`) bằng chính JWT Bearer token của người dùng để trả lời chính xác theo số liệu thực tế.
-- **Phân tích Báo cáo chất lượng** (`POST /api/agent/analyze-quality`): Giải thích tổng hợp lỗi (`quality_issues`), các bản ghi đáng ngờ (`suspicious_records`) và gợi ý quy tắc làm sạch.
-- **Phân tích Thống kê từng cột** (`POST /api/agent/analyze-statistics`): Nhận xét phân bố dữ liệu, giá trị nổi bật/ngoại lai và gợi ý cặp cột đáng so sánh.
-- **Phân tích Biểu đồ 2 cột** (`POST /api/agent/analyze-comparison`): Giải thích mối quan hệ giữa hai cột `x_column_id` và `y_column_id` từ biểu đồ khám phá dữ liệu.
+- **Tầng 1 — Machine Learning (`scikit-learn` IsolationForest + Correlation + Skewness)**: Tải trực tiếp tệp đã làm sạch từ Data Cleaner để phát hiện dòng bất thường đa biến, ma trận tương quan mạnh ($|r| \ge 0.6$) và độ lệch phân bố.
+- **Tầng 2 — Pandas Query Engine**: Truy vấn trực tiếp trên bảng dữ liệu đã làm sạch (lọc, `group_by`, `sum/mean/count/min/max/median`, Top-N).
+- **Tầng 3 — Google Gemini (`google-genai`)**:
+  - **Đánh giá sức khỏe dữ liệu có cấu trúc** (`POST /api/agent/health-audit`): Trả về Điểm sức khỏe (0–100), thẻ cảnh báo bất ổn/biến động và đề xuất cải thiện.
+  - **Chat hỏi đáp có gọi công cụ (Tool-Calling)** (`POST /api/agent/chat`): Tự động gọi API Data Cleaner, chạy ML IsolationForest hoặc truy vấn Pandas để trả lời theo số liệu thật.
+  - **Phân tích nhanh**: `POST /api/agent/analyze-quality`, `POST /api/agent/analyze-statistics`, `POST /api/agent/analyze-comparison`.
 
 ## Cài đặt & Chạy (Windows PowerShell)
 

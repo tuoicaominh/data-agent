@@ -15,6 +15,7 @@ from app.schemas.agent import (
 )
 from app.services.data_cleaner_client import DataCleanerAPIError, DataCleanerClient
 from app.services.health_metrics import compute_health_metrics
+from app.services.ml_analyzer import load_dataframe, query_dataframe, run_ml_deep_analysis
 
 SYSTEM_INSTRUCTION = """Bạn là **Mzith Data Analyst**, trợ lý AI chuyên sâu về phân tích dữ liệu cho hệ thống **Data Cleaner**.
 
@@ -87,6 +88,35 @@ def _build_tool_declarations() -> list[types.Tool]:
                         required=["x_column_id", "y_column_id"],
                     ),
                 ),
+                types.FunctionDeclaration(
+                    name="run_ml_deep_analysis",
+                    description="Tải tệp đã làm sạch và chạy mô hình Machine Learning (IsolationForest) để phát hiện dòng bất thường đa biến, ma trận tương quan mạnh (|r| >= 0.6) và độ lệch phân bố (skewness).",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "contamination": types.Schema(
+                                type=types.Type.NUMBER,
+                                description="Tỷ lệ bất thường kỳ vọng cho IsolationForest (0.01 đến 0.2, mặc định 0.05).",
+                            ),
+                        },
+                    ),
+                ),
+                types.FunctionDeclaration(
+                    name="query_cleaned_dataset",
+                    description="Truy vấn trực tiếp trên bảng dữ liệu đã làm sạch bằng Pandas (lọc theo điều kiện, gom nhóm group_by, tính sum/mean/count/min/max/median, lấy Top-N).",
+                    parameters=types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "group_by": types.Schema(type=types.Type.STRING, description="Tên cột để gom nhóm (tùy chọn)."),
+                            "metric_column": types.Schema(type=types.Type.STRING, description="Tên cột cần tính toán (tùy chọn)."),
+                            "agg": types.Schema(type=types.Type.STRING, description="Hàm tổng hợp: count, sum, mean, min, max, median."),
+                            "filter_column": types.Schema(type=types.Type.STRING, description="Tên cột cần lọc (tùy chọn)."),
+                            "filter_value": types.Schema(type=types.Type.STRING, description="Giá trị lọc khớp với filter_column (tùy chọn)."),
+                            "sort_desc": types.Schema(type=types.Type.BOOLEAN, description="Sắp xếp giảm dần (mặc định true)."),
+                            "limit": types.Schema(type=types.Type.INTEGER, description="Số kết quả tối đa (1–50, mặc định 10)."),
+                        },
+                    ),
+                ),
             ]
         )
     ]
@@ -146,6 +176,24 @@ class DataAnalystAgent:
                 y_id = int(args["y_column_id"])
                 return await self.data_cleaner.get_column_comparison(
                     job_id=job_id, x_column_id=x_id, y_column_id=y_id, token=token
+                )
+            if tool_name == "run_ml_deep_analysis":
+                content, filename = await self.data_cleaner.download_cleaned_file(job_id=job_id, token=token)
+                df = load_dataframe(content, filename)
+                contamination = float(args.get("contamination", 0.05))
+                return run_ml_deep_analysis(df, contamination=contamination)
+            if tool_name == "query_cleaned_dataset":
+                content, filename = await self.data_cleaner.download_cleaned_file(job_id=job_id, token=token)
+                df = load_dataframe(content, filename)
+                return query_dataframe(
+                    df,
+                    group_by=args.get("group_by"),
+                    metric_column=args.get("metric_column"),
+                    agg=str(args.get("agg", "count")),
+                    filter_column=args.get("filter_column"),
+                    filter_value=args.get("filter_value"),
+                    sort_desc=bool(args.get("sort_desc", True)),
+                    limit=int(args.get("limit", 10)),
                 )
             return {"error": f"Công cụ không được hỗ trợ: {tool_name}"}
         except DataCleanerAPIError as exc:
@@ -343,6 +391,46 @@ class DataAnalystAgent:
         stats_data = await self.data_cleaner.get_column_statistics(job_id=job_id, token=token)
 
         metrics = compute_health_metrics(job_data, quality_data, stats_data)
+
+        # Tier 1 ML enrichment: run IsolationForest & correlation on the actual cleaned file when available
+        ml_summary: dict[str, Any] | None = None
+        if hasattr(self.data_cleaner, "download_cleaned_file"):
+            try:
+                content, filename = await self.data_cleaner.download_cleaned_file(job_id=job_id, token=token)
+                df = load_dataframe(content, filename)
+                ml_summary = run_ml_deep_analysis(df)
+                ml_anom = ml_summary.get("ml_anomalies") or {}
+                if ml_anom.get("enabled") and ml_anom.get("anomaly_count", 0) > 0:
+                    metrics["signals"].insert(
+                        0,
+                        {
+                            "severity": "high" if ml_anom["anomaly_rate"] >= 0.05 else "medium",
+                            "category": "ml_anomaly",
+                            "column": ", ".join(ml_summary.get("numeric_columns", [])[:4]) or "Đa biến",
+                            "title": "Phát hiện bất thường đa biến (IsolationForest)",
+                            "detail": (
+                                f"Mô hình ML IsolationForest phát hiện {ml_anom['anomaly_count']} dòng bất thường "
+                                f"({ml_anom['anomaly_rate'] * 100:.1f}% tổng số dòng)."
+                            ),
+                            "metric": f"{ml_anom['anomaly_count']} dòng ({ml_anom['anomaly_rate'] * 100:.1f}%)",
+                        },
+                    )
+                for corr in (ml_summary.get("strong_correlations") or [])[:2]:
+                    metrics["signals"].append(
+                        {
+                            "severity": "low",
+                            "category": "correlation",
+                            "column": f"{corr['column_a']} ↔ {corr['column_b']}",
+                            "title": f"Tương quan mạnh ({corr['direction']})",
+                            "detail": (
+                                f"Hai cột {corr['column_a']} và {corr['column_b']} có hệ số tương quan r = {corr['correlation']}."
+                            ),
+                            "metric": f"r = {corr['correlation']}",
+                        }
+                    )
+            except Exception:
+                ml_summary = None
+
         deterministic_findings = [
             AuditFinding(
                 severity=s["severity"],

@@ -89,3 +89,24 @@ class DataCleanerClient:
             token=token,
             params={"x": x_column_id, "y": y_column_id},
         )
+
+    async def download_cleaned_file(self, job_id: int, token: str) -> tuple[bytes, str]:
+        url = f"{self.base_url}/processing-jobs/{job_id}/output"
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.get(url, headers=headers)
+        except httpx.TimeoutException as exc:
+            raise DataCleanerAPIError(504, "Hết thời gian chờ khi tải tệp đã làm sạch.") from exc
+        except httpx.RequestError as exc:
+            raise DataCleanerAPIError(502, f"Không thể kết nối tới Data Cleaner API: {exc}") from exc
+
+        if response.status_code >= 400:
+            detail = self._extract_error_detail(response)
+            raise DataCleanerAPIError(response.status_code, detail)
+
+        disposition = response.headers.get("content-disposition", "")
+        filename = "cleaned.csv"
+        if "filename=" in disposition:
+            filename = disposition.split("filename=")[-1].strip().strip('"')
+        return response.content, filename
