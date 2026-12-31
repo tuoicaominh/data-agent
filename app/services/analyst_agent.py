@@ -174,18 +174,25 @@ class DataAnalystAgent:
             return
         ml_anom = ml_summary.get("ml_anomalies") or {}
         if ml_anom.get("enabled") and ml_anom.get("anomaly_count", 0) > 0:
+            rate = float(ml_anom["anomaly_rate"])
+            penalty = 12 if rate >= 0.05 else 6 if rate >= 0.02 else 3
+            new_score = max(0, int(metrics["health_score"]) - penalty)
+            metrics["health_score"] = new_score
+            metrics["health_grade"] = (
+                "Tốt" if new_score >= 85 else "Khá" if new_score >= 70 else "Trung bình" if new_score >= 50 else "Cần cải thiện"
+            )
             metrics["signals"].insert(
                 0,
                 {
-                    "severity": "high" if ml_anom["anomaly_rate"] >= 0.05 else "medium",
+                    "severity": "high" if rate >= 0.05 else "medium",
                     "category": "ml_anomaly",
                     "column": ", ".join(ml_summary.get("numeric_columns", [])[:4]) or "Đa biến",
                     "title": "Phát hiện bất thường đa biến (IsolationForest)",
                     "detail": (
                         f"Mô hình ML IsolationForest phát hiện {ml_anom['anomaly_count']:,} dòng bất thường "
-                        f"({ml_anom['anomaly_rate'] * 100:.1f}% tổng số dòng)."
+                        f"({rate * 100:.1f}% tổng số dòng)."
                     ),
-                    "metric": f"{ml_anom['anomaly_count']:,} dòng ({ml_anom['anomaly_rate'] * 100:.1f}%)",
+                    "metric": f"{ml_anom['anomaly_count']:,} dòng ({rate * 100:.1f}%)",
                 },
             )
         for corr in (ml_summary.get("strong_correlations") or [])[:2]:
