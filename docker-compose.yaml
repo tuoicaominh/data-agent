@@ -1,0 +1,11 @@
+services:
+  mzith-agent:
+    build: .
+    container_name: mzith-agent
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - DATA_CLEANER_API_URL=http://host.docker.internal:8000/api
+    restart: unless-stopped
