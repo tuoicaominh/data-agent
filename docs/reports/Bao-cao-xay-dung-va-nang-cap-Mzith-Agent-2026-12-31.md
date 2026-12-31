@@ -48,6 +48,11 @@
   - **Pandas Query Engine (`query_dataframe`)**: Cho phép lọc, gom nhóm (`group_by`), tính `count/sum/mean/min/max/median` và lấy Top-N an toàn.
 - Gắn thêm 2 công cụ Function Calling mới (`run_ml_deep_analysis`, `query_cleaned_dataset`) vào `analyst_agent.py` và tự động tích hợp kết quả ML vào `POST /api/agent/health-audit`.
 
+### Giai đoạn 4 — Refactor & Chuẩn hóa kiến trúc (`0516f4a`)
+- Tách riêng gói `app/agent/` gồm `prompts.py` (`SYSTEM_INSTRUCTION` & prompt builders) và `tools.py` (khai báo Gemini Function Calling & bộ điều phối `execute_tool`).
+- Thu gọn `app/services/analyst_agent.py` chỉ còn vai trò điều phối (`_enrich_with_ml_signals`, `_synthesize_audit_with_llm`).
+- Loại bỏ lặp code `try/except` ở 5 route trong `app/api/routes/agent.py` bằng helper dùng chung `_run_agent_call`.
+
 ---
 
 ## 3. Kiểm thử & Xác minh
