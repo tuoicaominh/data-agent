@@ -3,6 +3,7 @@ from typing import TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from google.genai.errors import APIError as GenAIAPIError
 
 from app.core.config import Settings, get_settings
 from app.schemas.agent import (
@@ -46,6 +47,13 @@ async def _run_agent_call(action: Callable[[], Awaitable[T]]) -> T:
         return await action()
     except (DataCleanerAPIError, DataAnalystAgentError) as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except GenAIAPIError as exc:
+        code = getattr(exc, "code", 502) or 502
+        if code == 503:
+            detail = "Máy chủ Google Gemini đang quá tải tạm thời (503). Hãy bấm thử lại sau vài giây."
+        else:
+            detail = f"Lỗi từ Google Gemini API ({code}): {getattr(exc, 'message', str(exc))}"
+        raise HTTPException(status_code=503 if code == 503 else 502, detail=detail) from exc
 
 
 @router.post("/chat", response_model=AnalysisResponse)

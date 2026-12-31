@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 
 from app.core.config import Settings, get_settings
+from app.services.analyst_agent import LOCAL_MODEL_NAME
 
 router = APIRouter(tags=["Health"])
 
@@ -11,6 +12,6 @@ def health_check(settings: Settings = Depends(get_settings)):
         "status": "ok",
         "service": settings.app_name,
         "version": settings.app_version,
-        "model": settings.gemini_model,
-        "gemini_configured": bool(settings.gemini_api_key),
+        "model": LOCAL_MODEL_NAME,
+        "mode": "self-contained-local-ml",
     }
