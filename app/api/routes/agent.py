@@ -1,3 +1,6 @@
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -16,6 +19,7 @@ from app.services.data_cleaner_client import DataCleanerAPIError, DataCleanerCli
 
 router = APIRouter(prefix="/agent", tags=["AI Data Analyst"])
 bearer_scheme = HTTPBearer(auto_error=False)
+T = TypeVar("T")
 
 
 def require_bearer_token(
@@ -37,14 +41,21 @@ def get_analyst_agent(settings: Settings = Depends(get_settings)) -> DataAnalyst
     return DataAnalystAgent(settings=settings, data_cleaner_client=client)
 
 
+async def _run_agent_call(action: Callable[[], Awaitable[T]]) -> T:
+    try:
+        return await action()
+    except (DataCleanerAPIError, DataAnalystAgentError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
 @router.post("/chat", response_model=AnalysisResponse)
 async def chat_with_analyst(
     payload: ChatRequest,
     token: str = Depends(require_bearer_token),
     agent: DataAnalystAgent = Depends(get_analyst_agent),
 ):
-    try:
-        return await agent.chat(
+    return await _run_agent_call(
+        lambda: agent.chat(
             job_id=payload.job_id,
             message=payload.message,
             token=token,
@@ -52,10 +63,7 @@ async def chat_with_analyst(
             x_column_id=payload.x_column_id,
             y_column_id=payload.y_column_id,
         )
-    except DataCleanerAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except DataAnalystAgentError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    )
 
 
 @router.post("/analyze-quality", response_model=AnalysisResponse)
@@ -64,17 +72,14 @@ async def analyze_quality_report(
     token: str = Depends(require_bearer_token),
     agent: DataAnalystAgent = Depends(get_analyst_agent),
 ):
-    try:
-        return await agent.analyze_quality(
+    return await _run_agent_call(
+        lambda: agent.analyze_quality(
             job_id=payload.job_id,
             token=token,
             suspicious_limit=payload.suspicious_limit,
             focus=payload.focus,
         )
-    except DataCleanerAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except DataAnalystAgentError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    )
 
 
 @router.post("/analyze-statistics", response_model=AnalysisResponse)
@@ -83,16 +88,9 @@ async def analyze_column_statistics(
     token: str = Depends(require_bearer_token),
     agent: DataAnalystAgent = Depends(get_analyst_agent),
 ):
-    try:
-        return await agent.analyze_statistics(
-            job_id=payload.job_id,
-            token=token,
-            focus=payload.focus,
-        )
-    except DataCleanerAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except DataAnalystAgentError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return await _run_agent_call(
+        lambda: agent.analyze_statistics(job_id=payload.job_id, token=token, focus=payload.focus)
+    )
 
 
 @router.post("/analyze-comparison", response_model=AnalysisResponse)
@@ -103,18 +101,15 @@ async def analyze_column_comparison(
 ):
     if payload.x_column_id == payload.y_column_id:
         raise HTTPException(status_code=422, detail="Hãy chọn hai cột khác nhau để so sánh.")
-    try:
-        return await agent.analyze_comparison(
+    return await _run_agent_call(
+        lambda: agent.analyze_comparison(
             job_id=payload.job_id,
             x_column_id=payload.x_column_id,
             y_column_id=payload.y_column_id,
             token=token,
             focus=payload.focus,
         )
-    except DataCleanerAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except DataAnalystAgentError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    )
 
 
 @router.post("/health-audit", response_model=HealthAuditResponse)
@@ -123,13 +118,10 @@ async def run_health_audit(
     token: str = Depends(require_bearer_token),
     agent: DataAnalystAgent = Depends(get_analyst_agent),
 ):
-    try:
-        return await agent.health_audit(
+    return await _run_agent_call(
+        lambda: agent.health_audit(
             job_id=payload.job_id,
             token=token,
             suspicious_limit=payload.suspicious_limit,
         )
-    except DataCleanerAPIError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except DataAnalystAgentError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    )
