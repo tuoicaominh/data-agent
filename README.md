@@ -29,11 +29,21 @@ uvicorn app.main:app --reload --port 8001
 - Swagger UI: `http://127.0.0.1:8001/docs`
 - Health check: `http://127.0.0.1:8001/api/health`
 
-## Chạy kiểm thử
+### Chạy nhanh bằng Docker Compose
+
+```powershell
+Copy-Item .env.example .env
+# Điền GEMINI_API_KEY vào .env
+docker compose up --build -d
+```
+
+## Kiểm thử & CI
 
 ```powershell
 pytest -v
 ```
+
+Repo đã tích hợp sẵn **GitHub Actions CI** (`.github/workflows/ci.yml`) tự động chạy `pytest` trên mỗi lần push/PR vào nhánh `main`. Báo cáo chi tiết các giai đoạn phát triển nằm trong thư mục `docs/reports/`.
 
 ## Tích hợp với Frontend Data Cleaner
 
